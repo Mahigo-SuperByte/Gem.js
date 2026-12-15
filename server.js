@@ -23,19 +23,20 @@ app.get("/", (req, res) => {
     },
     examples: [
       "/api/gemstone/ruby",
+      "/api/gemstones/ruby",
       "/api/gemstone/emerald?format=csv"
     ]
   });
 });
 
-app.get("/api/gemstone/:gemstone_value", async (req, res) => {
+app.get(["/api/gemstone/:gemstone_value", "/api/gemstones/:gemstone_value"], async (req, res) => {
   const slug = req.params.gemstone_value.toLowerCase().trim();
   const format = (req.query.format || "json").toLowerCase();
+  const encodedSlug = encodeURIComponent(slug);
 
-  // Primary and fallback IGS article URLs
   const candidateUrls = [
-    `https://gemsociety.org{encodeURIComponent(slug)}-jewelry-and-gemstone-information/`,
-    `https://gemsociety.org{encodeURIComponent(slug)}/`
+    "https://www.gemsociety.org/article/" + encodedSlug + "-jewelry-and-gemstone-information/",
+    "https://www.gemsociety.org/article/" + encodedSlug + "/"
   ];
 
   try {
