@@ -3,40 +3,75 @@ import cors from "cors";
 import * as cheerio from "cheerio";
 
 const app = express();
-app.use(cors()); // Allows browser fetch() from any domain
+app.use(cors());
 
 const cache = new Map();
+
+const FETCH_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9"
+};
+
+app.get("/", (req, res) => {
+  res.json({
+    status: "online",
+    usage: {
+      json: "/api/gemstone/:gemstone_value",
+      csv: "/api/gemstone/:gemstone_value?format=csv"
+    },
+    examples: [
+      "/api/gemstone/ruby",
+      "/api/gemstone/emerald?format=csv"
+    ]
+  });
+});
 
 app.get("/api/gemstone/:gemstone_value", async (req, res) => {
   const slug = req.params.gemstone_value.toLowerCase().trim();
   const format = (req.query.format || "json").toLowerCase();
-  const targetUrl = `https://gemsociety.org{encodeURIComponent(slug)}-jewelry-and-gemstone-information/`;
+
+  // Primary and fallback IGS article URLs
+  const candidateUrls = [
+    `https://gemsociety.org{encodeURIComponent(slug)}-jewelry-and-gemstone-information/`,
+    `https://gemsociety.org{encodeURIComponent(slug)}/`
+  ];
 
   try {
     let gemData = cache.get(slug);
 
     if (!gemData) {
-      const response = await fetch(targetUrl, {
-        headers: { "User-Agent": "Mozilla/5.0 (compatible; GemstoneAPI/1.0)" }
-      });
+      let html = null;
+      let usedUrl = null;
+      let lastStatus = 404;
 
-      if (!response.ok) {
-        return res.status(response.status).json({
+      for (const url of candidateUrls) {
+        const response = await fetch(url, { headers: FETCH_HEADERS });
+        lastStatus = response.status;
+        if (response.ok) {
+          html = await response.text();
+          usedUrl = url;
+          break;
+        }
+      }
+
+      if (!html) {
+        return res.status(lastStatus).json({
           error: `Could not fetch gemstone '${slug}'`,
-          attemptedUrl: targetUrl
+          attemptedUrls: candidateUrls
         });
       }
 
-      const html = await response.text();
       const $ = cheerio.load(html);
 
       gemData = {
         slug,
         name: $("h1").first().text().trim() || slug,
-        sourceUrl: targetUrl
+        sourceUrl: usedUrl
       };
 
-      // 1. Parse standard HTML tables (Gemology specs)
+      // 1. Parse HTML tables (Gemology specs)
       $("table tr").each((_, row) => {
         const cells = $(row).find("th, td");
         if (cells.length >= 2) {
@@ -46,7 +81,7 @@ app.get("/api/gemstone/:gemstone_value", async (req, res) => {
         }
       });
 
-      // 2. Fallback: Parse bold/strong key-value paragraphs or lists if no table exists
+      // 2. Fallback: Parse bold/strong key-value paragraphs or lists
       $("p, li").each((_, el) => {
         const strong = $(el).find("strong, b").first();
         if (strong.length) {
@@ -65,7 +100,6 @@ app.get("/api/gemstone/:gemstone_value", async (req, res) => {
       cache.set(slug, gemData);
     }
 
-    // Return as CSV if ?format=csv is requested
     if (format === "csv") {
       const keys = Object.keys(gemData);
       const headerRow = keys.map(k => `"${k.replace(/"/g, '""')}"`).join(",");
@@ -76,13 +110,14 @@ app.get("/api/gemstone/:gemstone_value", async (req, res) => {
       return res.send(`${headerRow}\n${valueRow}`);
     }
 
-    // Default: Return as JSON
     return res.json(gemData);
   } catch (err) {
-    return res.status(500).json({ error: "Failed to parse gemstone data", details: err.message });
+    return res.status(500).json({
+      error: "Failed to parse gemstone data",
+      details: err.cause?.message || err.message
+    });
   }
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Gemstone API live at http://localhost:${PORT}`));
-
+app.listen(PORT, () => console.log(`Gemstone API live on port ${PORT}`));
